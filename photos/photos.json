@@ -1,0 +1,57 @@
+[
+ {
+  "id": "roost",
+  "file": "bandits-roost-1888",
+  "label": "Bandit's Roost",
+  "note": "Bandit's Roost, Jacob Riis, 1888",
+  "f": 3027.3,
+  "w": 2739,
+  "h": 3400,
+  "near": 2.93,
+  "far": 22.8
+ },
+ {
+  "id": "terminal",
+  "file": "the-terminal-1893",
+  "label": "Terminal",
+  "note": "The Terminal, Alfred Stieglitz, 1893",
+  "f": 2617.9,
+  "w": 2967,
+  "h": 2335,
+  "near": 3.25,
+  "far": 23.6
+ },
+ {
+  "id": "bridge",
+  "file": "manhattan-bridge-1909",
+  "label": "Bridge",
+  "note": "Manhattan Bridge under construction, 1909",
+  "f": 2751.8,
+  "w": 3400,
+  "h": 2047,
+  "near": 7.5,
+  "far": 276.7
+ },
+ {
+  "id": "sadie",
+  "file": "sadie-pfeifer-1908",
+  "label": "Cotton mill",
+  "note": "Sadie Pfeifer, Lancaster Cotton Mills, Lewis W. Hine, 1908",
+  "f": 2451.2,
+  "w": 2928,
+  "h": 1981,
+  "near": 1.27,
+  "far": 14.1
+ },
+ {
+  "id": "shrimp",
+  "file": "shrimp-pickers-1911",
+  "label": "Shrimp pickers",
+  "note": "Shrimp pickers, Peerless Oyster Co., Lewis W. Hine, 1911",
+  "f": 2255.2,
+  "w": 2682,
+  "h": 1840,
+  "near": 2.51,
+  "far": 10.4
+ }
+]

@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gaussian Splat Photos · Saetbyeol Kwon</title>
+<meta name="description" content="Old photographs turned into 3D splats and seen through the screen as a window.">
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #fff; overflow: hidden; font: 12px/1.4 ui-monospace, Menlo, monospace; letter-spacing: .06em; }
+  canvas { position: fixed; display: block; touch-action: none; }
+  #edge { position: fixed; pointer-events: none; z-index: 1; box-shadow: inset 0 0 calc(var(--e) * 1px) calc(var(--e) * .45px) #000; }
+  nav { position: fixed; left: 16px; bottom: 12px; z-index: 2; display: flex; gap: 8px; }
+  button { font: inherit; letter-spacing: inherit; color: #fff; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .3); border-radius: 999px; padding: 7px 11px; cursor: pointer; white-space: nowrap; }
+  button[aria-pressed="true"] { background: #fff; color: #000; }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #side { position: fixed; right: 16px; top: 8px; z-index: 2; display: flex; gap: 12px; align-items: center; color: rgba(255, 255, 255, .6); }
+  #cam { background: #ffb020; color: #000; border-color: #ffb020; font-weight: 600; padding: 9px 14px; }
+  #cam[aria-pressed="true"] { background: #fff; border-color: #fff; }
+  nav { right: 16px; overflow-x: auto; scrollbar-width: none; }
+  #note { position: fixed; left: 16px; top: 16px; z-index: 2; color: rgba(255, 255, 255, .6); }
+  #load { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); color: rgba(255, 255, 255, .7); }
+  #about { position: fixed; right: 16px; top: 52px; z-index: 4; width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 120px); overflow: auto; padding: 18px 20px; background: rgba(12, 12, 12, .94); border: 1px solid rgba(255, 255, 255, .22); border-radius: 10px; font: 14px/1.5 system-ui, sans-serif; letter-spacing: 0; }
+  #about[hidden] { display: none; }
+  #about h2 { margin: 0 0 10px; font-size: 18px; }
+  #about h3 { margin: 16px 0 6px; font: 11px/1 ui-monospace, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; color: rgba(255, 255, 255, .55); }
+  #about p, #about li { margin: 0 0 8px; color: rgba(255, 255, 255, .85); }
+  #about ul { margin: 0; padding-left: 1.1em; }
+  video { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  @media (max-width: 900px) { #note { left: 8px; top: 8px; font-size: 10px; } nav { left: 8px; gap: 4px; } #side { left: 8px; right: 8px; top: auto; bottom: 46px; } #about { right: 8px; top: 48px; } nav { right: 8px; } #note { right: 8px; } button { padding: 6px 8px; font-size: 10px; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+  "@sparkjsdev/spark": "https://sparkjs.dev/releases/spark/2.1.0/spark.module.js"
+} }
+</script>
+</head>
+<body>
+<nav id="pick"></nav>
+<div id="note"></div>
+<div id="side"><button id="info" aria-expanded="false">About</button><button id="cam" aria-pressed="false">Turn on head tracking</button></div>
+<section id="about" hidden>
+  <h2>Gaussian Splat Photos</h2>
+  <p>A photograph, seen through the screen as a window.</p>
+  <h3>How it works</h3>
+  <ul>
+    <li>Each photograph is converted into about 1.2 million 3D splats with SHARP, Apple’s open research model.</li>
+    <li>Every frame, the view is cut through a fixed window from where your eye is. This is an off-axis projection.</li>
+    <li>The eye follows the pointer, the tilt of a phone, or your head through the camera. Lean in to look closer. Camera frames stay in the browser.</li>
+    <li>Hold the pointer down to see the flat photograph again.</li>
+    <li>A band of light passes through the depth every ten seconds. It is a shader that runs on every splat.</li>
+  </ul>
+  <h3>Built with</h3>
+  <p>three.js, Spark, MediaPipe, SHARP (research licence).</p>
+</section>
+<div id="edge"></div>
+<div id="load">Loading</div>
+<video id="video" playsinline muted></video>
+<script type="module">
+// Gaussian Splat Photos. One photograph, turned into a cloud of 3D splats (Apple's SHARP), seen through the screen as if it were a window.
+// The splats sit where the photograph's camera saw them, in metres. The window is a rectangle just in front of the closest thing.
+// Moving the eye re-cuts the view through that fixed window every frame (off-axis projection).
+// The picture starts as a flat print: a print on the glass looks the same from anywhere, so the eye is simply held at the centre.
+// Then it opens: the eye is let go, and a band of light sweeps through the depth. Holding the pointer down lays it flat again.
+//   ?p=sadie      which photograph            ?zw=1.2    window distance from the photo's camera, metres
+//   ?inset=0.82   window size against the photo   ?amp=0.22  how far the eye may move, as a share of the window
+//   ?lean=0.3     how far leaning in carries the eye toward the glass, as a share of the window distance   ?ez=0.5  hold the lean still
+//   ?ex=0.5&ey=0  hold the eye still, for captures   ?open=0.5  hold the opening still, 0 flat to 1 open
+//   ?sweep=0.5    with ex: hold the sweep still
+import * as THREE from 'three';
+import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
+
+// photos/photos.json lists the photographs. f, w, h: the lens SHARP assumed and the photograph's size, in pixels.
+// near, far: where the scene starts and ends, in metres.
+const PHOTOS = await (await fetch('photos/photos.json', { cache: 'no-store' })).json();
+const q = new URLSearchParams(location.search), num = (k, d) => (q.has(k) ? +q.get(k) : d);
+const photo = PHOTOS.find((p) => p.id === q.get('p')) || PHOTOS[0];
+const STILL = q.has('ex');
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, num('px', 1.5))); renderer.setClearColor(0x000000);
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+// The view never turns, so the splats keep one back-to-front order. They are prepared and sorted once, after loading, not every frame.
+const spark = new SparkRenderer({ renderer, autoUpdate: false, sortRadial: false, maxStdDev: Math.sqrt(num('sd', 6)) });
+scene.add(spark);
+
+// The window sits just in front of the closest thing, so the whole scene is behind the glass.
+// It is cut a little smaller than the photograph (INSET), which leaves a margin to look around into.
+// At the far end of a move the view can run past the photograph's edge; the soft dark border (#edge) covers that.
+const ZW = num('zw', photo.near * 0.98), INSET = num('inset', 0.82), AMP = num('amp', 0.22), LEAN = num('lean', 0.3);
+
+// ---- the sweep: a band of light travels through the scene from front to back, one depth at a time ----
+// It runs at the opening and again every ten seconds.
+// It is drawn in the splats' own vertex shader, so the splats themselves stay untouched.
+const uSweep = { value: -1 }, uEyeZ = { value: 0 };
+{
+  const m = spark.material, cut = 'vRgba = rgba;', start = 'void main() {';
+  if (m.vertexShader.split(cut).length !== 2 || m.vertexShader.split(start).length !== 2) console.warn('The sweep does not fit this version of Spark.');
+  else {
+    Object.assign(m.uniforms, { uSweep, uEyeZ });
+    m.vertexShader = m.vertexShader.replace(start, 'uniform float uSweep, uEyeZ;\n' + start).replace(cut, `${cut}
+    if (uSweep > -0.5) {
+      float dn = clamp(log(max(-viewCenter.z - uEyeZ, 0.05) / ${ZW.toFixed(4)}) / ${Math.log(photo.far / ZW).toFixed(4)}, 0.0, 1.0);   // 0 at the glass, 1 at the back
+      float band = (dn - uSweep) / 0.06;
+      vRgba.rgb = min(rgba.rgb * (1.0 + 0.9 * exp(-band * band)), 1.0);
+    }`);
+  }
+}
+
+const info = document.getElementById('info'), about = document.getElementById('about');
+info.onclick = () => { about.hidden = !about.hidden; info.setAttribute('aria-expanded', !about.hidden); };
+addEventListener('keydown', (e) => { if (e.key === 'Escape') { about.hidden = true; info.setAttribute('aria-expanded', false); } });
+const load = document.getElementById('load');
+const splat = new SplatMesh({ url: `photos/splats/${photo.file}.${q.get('fmt') || 'spz'}`, onProgress: (e) => { if (e.total) load.textContent = 'Loading ' + Math.round(100 * e.loaded / e.total) + '%'; } });
+splat.quaternion.set(1, 0, 0, 0);          // SHARP: x right, y down, z forward. three.js: y up, looking down -z. Half a turn about x.
+scene.add(splat);
+let ready = 0;
+splat.initialized.then(async () => { await spark.update({ scene, camera }); load.remove(); ready = performance.now(); window.__pw = { splat, spark, camera, renderer, get open() { return open; }, get drawn() { return drawn; }, uSweep }; }, (e) => { load.textContent = 'This photograph did not load.'; console.error(e); });
+
+// ---- the window ----
+let W = 1, H = 1;
+function resize() {
+  const k = Math.min(innerWidth / photo.w, (innerHeight - 100) / photo.h), cw = Math.round(photo.w * k), ch = Math.round(photo.h * k);
+  const c = renderer.domElement; renderer.setSize(cw, ch, false);          // the canvas keeps the photograph's shape
+  c.style.width = cw + 'px'; c.style.height = ch + 'px'; c.style.left = (innerWidth - cw) / 2 + 'px'; c.style.top = 44 + Math.max(0, (innerHeight - 100 - ch) / 2) + 'px';
+  const g = document.getElementById('edge'); for (const k of ['left', 'top', 'width', 'height']) g.style[k] = c.style[k]; g.style.setProperty('--e', Math.round(cw * 0.07));
+  W = INSET * ZW * photo.w / photo.f; H = INSET * ZW * photo.h / photo.f;          // the window, at z = -ZW
+}
+addEventListener('resize', () => { resize(); shown = ''; }); resize();
+
+// ---- where the eye is: -1..1 across the window. Head tracking, then phone tilt, then the pointer; a slow sway when nothing moves ----
+const aim = { x: 0, y: 0, z: 0 }, eye = new THREE.Vector3();
+let lastInput = -1e9, held = false, tracking = false;
+const touch = (x, y) => { aim.x = Math.max(-1.4, Math.min(1.4, x)); aim.y = Math.max(-1.4, Math.min(1.4, y)); lastInput = performance.now(); };
+addEventListener('pointermove', (e) => { if (!tracking) touch((e.clientX / innerWidth - 0.5) * 2, (0.5 - e.clientY / innerHeight) * 2); });
+renderer.domElement.addEventListener('pointerdown', () => { held = true; });
+addEventListener('pointerup', () => { held = false; }); addEventListener('pointercancel', () => { held = false; });
+
+let tilt0 = null;
+function onTilt(e) {
+  if (tracking || e.gamma == null) return;
+  if (!tilt0) tilt0 = [e.gamma, e.beta];
+  touch((e.gamma - tilt0[0]) / 18, (e.beta - tilt0[1]) / 18);
+}
+if (typeof DeviceOrientationEvent !== 'undefined') {
+  if (DeviceOrientationEvent.requestPermission) addEventListener('pointerdown', () => DeviceOrientationEvent.requestPermission().then((s) => { if (s === 'granted') addEventListener('deviceorientation', onTilt); }).catch(() => {}), { once: true });
+  else addEventListener('deviceorientation', onTilt);
+}
+
+// Head tracking is opt-in: the camera is asked for only when the button is pressed, and the picture never leaves the page.
+const cam = document.getElementById('cam'), video = document.getElementById('video');
+let landmarker = null, stream = null;
+cam.onclick = async () => {
+  if (tracking) { tracking = false; aim.z = 0; stream?.getTracks().forEach((t) => t.stop()); cam.setAttribute('aria-pressed', false); cam.textContent = 'Turn on head tracking'; return; }
+  cam.textContent = 'Starting camera';
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480, frameRate: { max: 30 } } });
+    video.srcObject = stream; await video.play();
+    if (!landmarker) {
+      const mp = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+      const files = await mp.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+      landmarker = await mp.FaceLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate: 'GPU' }, runningMode: 'VIDEO', numFaces: 1 });
+    }
+    tracking = true; span0 = 0; cam.setAttribute('aria-pressed', true); cam.textContent = 'Turn off head tracking';
+  } catch (e) { cam.textContent = 'Camera not available'; console.warn(e); }
+};
+let lastVideoT = -1, span0 = 0;
+function track(now) {
+  if (!tracking || video.currentTime === lastVideoT) return;
+  lastVideoT = video.currentTime;
+  const face = landmarker.detectForVideo(video, now).faceLandmarks?.[0];
+  if (!face) return;
+  touch(-(face[1].x - 0.5) * 9, -(face[1].y - 0.5) * 9);          // a small move of the head goes a long way          // the camera's picture is not mirrored: your right is its left
+  const span = Math.hypot(face[33].x - face[263].x, face[33].y - face[263].y);          // eye to eye: grows as the head comes closer
+  if (!span0) span0 = span;
+  aim.z = Math.max(-1, Math.min(1, (span / span0 - 1) * 2.5));
+}
+
+// ---- every frame ----
+// At most 60 pictures a second, 30 while it sways by itself, and none at all when nothing has changed.
+let open = num('open', 0), sweepAt = 0, last = 0, drawn = 0, shown = '';
+const SWEEP_MS = 3000, SWEEP_EVERY = 10000, goal = new THREE.Vector3();
+function frame(now) {
+  const alone = now - lastInput > 4000 && !tracking && !held, dt = now - last;
+  if (dt < (alone && open > 0.98 ? 31 : 15)) return;
+  last = now; const ease = (rate) => (STILL ? 1 : 1 - Math.exp(-rate * Math.min(dt, 100) / 1000));
+  track(now);
+  if (!STILL) {
+    if (ready) open += ((held ? 0 : now - ready > 900 ? 1 : 0) - open) * ease(held ? 7.7 : 1.35);          // a breath as a print, then it opens
+    if (ready && !sweepAt && now - ready > 900) sweepAt = now;
+    if (sweepAt && now - sweepAt > SWEEP_EVERY) sweepAt = now;
+    if (alone) { aim.x = 0.8 * Math.sin(now / 2300); aim.y = 0.35 * Math.sin(now / 3100 + 1); }
+  } else { aim.x = num('ex', 0); aim.y = num('ey', 0); aim.z = num('ez', 0); }
+  const st = STILL ? num('sweep', -1) : sweepAt ? (now - sweepAt) / SWEEP_MS : -1;
+  uSweep.value = st >= 0 && st <= 1 ? st * 1.3 - 0.15 : -1;
+  const o = open * open * (3 - 2 * open);
+  eye.lerp(goal.set(aim.x * AMP * W * o, aim.y * AMP * H * o, -aim.z * LEAN * ZW * o), ease(6.3)); uEyeZ.value = eye.z;
+  if (!ready) return;
+  const state = [eye.x / W, eye.y / H, eye.z / ZW, uSweep.value].map((v) => v.toFixed(4)) + ' ' + renderer.domElement.width + ' ' + renderer.domElement.height;
+  if (state === shown) return;
+  shown = state; drawn++;
+  camera.position.copy(eye); camera.quaternion.identity(); camera.updateMatrixWorld();
+  const n = 0.02, f = 600, s = n / (ZW + eye.z);
+  camera.projectionMatrix.makePerspective((-W / 2 - eye.x) * s, (W / 2 - eye.x) * s, (H / 2 - eye.y) * s, (-H / 2 - eye.y) * s, n, f);
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  renderer.render(scene, camera);
+}
+renderer.setAnimationLoop(frame);
+
+const pick = document.getElementById('pick');
+for (const p of PHOTOS) {
+  const b = document.createElement('button'); b.textContent = p.label; b.setAttribute('aria-pressed', p === photo);
+  b.onclick = () => { location.search = '?p=' + p.id; }; pick.append(b);
+}
+document.getElementById('note').textContent = photo.note;
+</script>
+</body>
+</html>
